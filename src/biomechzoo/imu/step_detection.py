@@ -1,26 +1,12 @@
 from typing import List, Tuple
 import warnings
 import numpy as np
-import scipy.integrate
 from numpy.typing import ArrayLike, NDArray
 from scipy.signal import butter, filtfilt, find_peaks
 
 from kielmat.utils.preprocessing import (
     signal_decomposition_algorithm,
 )
-
-_cumtrapz_orig = scipy.integrate.cumulative_trapezoid
-
-
-def _cumtrapz_compat(y, *args, initial=None, **kwargs):
-    """Wrap ``cumulative_trapezoid`` to accept a string ``initial``.
-
-    KielMAT 0.0.5 calls ``cumulative_trapezoid(..., initial="0")``,
-    which SciPy >= 1.15 rejects.
-    """
-    if isinstance(initial, str):
-        initial = float(initial)
-    return _cumtrapz_orig(y, *args, initial=initial, **kwargs)
 
 
 def imu_kielmat(
@@ -69,15 +55,10 @@ def imu_kielmat(
             'Sampling frequency must be greater than zero'
         )
 
-    # temporarily patch scipy for KielMAT compatibility (see _cumtrapz_compat)
-    scipy.integrate.cumulative_trapezoid = _cumtrapz_compat
-    try:
-        fs_times, fo_times = signal_decomposition_algorithm(
-            vertical_accelerarion_data=vertical_acceleration,
-            initial_sampling_frequency=fsamp,
-        )
-    finally:
-        scipy.integrate.cumulative_trapezoid = _cumtrapz_orig
+    fs_times, fo_times = signal_decomposition_algorithm(
+        vertical_accelerarion_data=vertical_acceleration,
+        initial_sampling_frequency=fsamp,
+    )
 
     fs = _times_to_frames(fs_times, fsamp, len(vertical_acceleration))
     fo = _times_to_frames(fo_times, fsamp, len(vertical_acceleration))
