@@ -1,5 +1,5 @@
 from typing import List, Tuple
-
+import warnings
 import numpy as np
 import scipy.integrate
 from numpy.typing import ArrayLike, NDArray
@@ -131,7 +131,8 @@ def imu_mcgrath(
     Parameters
     ----------
     ch_line : array_like
-        Vertical acceleration signal.
+        Channel to use for step detection. Typically the gyroscope channel in
+        the sagittal plane of the lower leg. Expressed in rad/s.
     fsamp : float
         Sampling frequency in Hz.
     min_stance_t : float
@@ -252,13 +253,13 @@ def crash_catch(
         min_stance_samples: int, IC: List[int], TC: List[int],
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Ensure initial and terminal contact index arrays are the same
-    length, truncating any extra detections.
+    Remove repeated contact indices, pair each initial contact with the next
+    terminal contact, and discard pairs shorter than the minimum stance time.
 
     Parameters
     ----------
     min_stance_samples : int
-        Unused. Reserved for future stance-time validation.
+        Minimum number of samples between initial and terminal contact.
     IC : list of int
         Indices of detected initial contact events.
     TC : list of int
@@ -267,50 +268,45 @@ def crash_catch(
     Returns
     -------
     IC : ndarray
-        Initial contact indices, truncated to match ``TC`` length.
+        Initial contact indices paired with valid terminal contacts.
     TC : ndarray
-        Terminal contact indices, truncated to match ``IC`` length.
+        Terminal contact indices paired with valid initial contacts.
     """
-    # Ensure IC and TC arrays are same length and valid
-    IC = np.array(IC)
-    TC = np.array(TC)
-    if len(IC) != len(TC):
-        min_len = min(len(IC), len(TC))
-        IC = IC[:min_len]
-        TC = TC[:min_len]
-    return IC, TC
+    # Overlapping search windows can identify the same contact more than once.
+    IC = np.unique(IC)
+    TC = np.unique(TC)
 
+    valid_ic = []
+    valid_tc = []
+    ic_idx = 0
+    tc_idx = 0
 
-if __name__ == '__main__':
-    # -------TESTING--------
-    # compare KielMAT step detection with and without the scipy patch
-    import scipy
+    while ic_idx < len(IC) and tc_idx < len(TC):
+        if TC[tc_idx] <= IC[ic_idx]:
+            tc_idx += 1
+            continue
 
-    # synthetic vertical acceleration: 20 s of 1.8 Hz walking at 100 Hz
-    fsamp = 100
-    t = np.arange(0, 20, 1 / fsamp)
-    acc = 9.81 + 3 * np.sin(2 * np.pi * 1.8 * t)
-    print('scipy version: {}'.format(scipy.__version__))
+        stance_samples = TC[tc_idx] - IC[ic_idx]
 
-    # 1) without patch: call KielMAT directly
-    print('\nWithout patch:')
-    try:
-        fs_times, fo_times = signal_decomposition_algorithm(
-            vertical_accelerarion_data=acc,
-            initial_sampling_frequency=fsamp,
-        )
-        print('  succeeded: {} foot strikes, {} foot offs'.format(
-            len(fs_times), len(fo_times)))
-    except ValueError as e:
-        print('  failed with ValueError: {}'.format(e))
+        if stance_samples >= min_stance_samples:
+            valid_ic.append(IC[ic_idx])
+            valid_tc.append(TC[tc_idx])
+        else:
+            samples_short = min_stance_samples - stance_samples
+            warnings.warn(
+                'Removing IC index {0} and TC index {1}: stance duration '
+                'was {2} samples, which is {3} samples shorter than '
+                'min_stance_t ({4} samples).'.format(
+                    IC[ic_idx],
+                    TC[tc_idx],
+                    stance_samples,
+                    samples_short,
+                    min_stance_samples,
+                ),
+                RuntimeWarning,
+            )
 
-    # 2) with patch: imu_kielmat wraps cumulative_trapezoid
-    print('\nWith patch:')
-    fs, fo = imu_kielmat(acc, fsamp)
-    print('  succeeded: {} foot strikes, {} foot offs'.format(len(fs), len(fo)))
-    print('  first foot strikes (frames): {}'.format(fs[:5]))
-    print('  first foot offs (frames):    {}'.format(fo[:5]))
+        ic_idx += 1
+        tc_idx += 1
 
-    # the patch must not leak outside imu_kielmat
-    restored = scipy.integrate.cumulative_trapezoid is _cumtrapz_orig
-    print('\nscipy.integrate.cumulative_trapezoid restored: {}'.format(restored))
+    return np.asarray(valid_ic, dtype=int), np.asarray(valid_tc, dtype=int)
